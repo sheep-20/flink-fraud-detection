@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>实时电商用户行为分析Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 20px;
+            min-height: 100vh;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        
+        header {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+        
+        h1 {
+            color: #333;
+            font-size: 32px;
+            margin-bottom: 10px;
+        }
+        
+        .subtitle {
+            color: #666;
+            font-size: 16px;
+        }
+        
+        .metrics-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        
+        .metric-card {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: transform 0.3s;
+        }
+        
+        .metric-card:hover {
+            transform: translateY(-5px);
+        }
+        
+        .metric-title {
+            color: #666;
+            font-size: 14px;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+        }
+        
+        .metric-value {
+            font-size: 36px;
+            font-weight: bold;
+            color: #667eea;
+        }
+        
+        .charts-row {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        
+        .chart-container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            height: 400px;
+        }
+        
+        .alerts-container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        
+        .alert-item {
+            border-left: 4px solid #e74c3c;
+            padding: 15px;
+            margin-bottom: 15px;
+            background: #fff5f5;
+            border-radius: 5px;
+        }
+        
+        .alert-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+        }
+        
+        .alert-type {
+            font-weight: bold;
+            color: #e74c3c;
+            font-size: 14px;
+        }
+        
+        .alert-time {
+            color: #999;
+            font-size: 12px;
+        }
+        
+        .alert-desc {
+            color: #666;
+            line-height: 1.6;
+        }
+        
+        .alert-stats {
+            margin-top: 10px;
+            font-size: 12px;
+            color: #999;
+        }
+        
+        .status-badge {
+            display: inline-block;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        
+        .status-online {
+            background: #4caf50;
+            color: white;
+        }
+        
+        @media (max-width: 768px) {
+            .charts-row {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🚀 实时电商用户行为分析系统</h1>
+            <div class="subtitle">
+                <span class="status-badge status-online" id="statusBadge">● 实时在线</span>
+                <span id="lastUpdate" style="margin-left: 20px; color: #999;"></span>
+            </div>
+        </header>
+        
+        <div class="metrics-row">
+            <div class="metric-card">
+                <div class="metric-title">总事件数</div>
+                <div class="metric-value" id="totalEvents">0</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-title">欺诈告警</div>
+                <div class="metric-value" id="fraudCount" style="color: #e74c3c;">0</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-title">活跃用户</div>
+                <div class="metric-value" id="activeUsers">0</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-title">交易总额</div>
+                <div class="metric-value" id="totalRevenue">¥0</div>
+            </div>
+        </div>
+        
+        <div class="charts-row">
+            <div class="chart-container">
+                <div id="timeSeriesChart"></div>
+            </div>
+            <div class="chart-container">
+                <div id="actionPieChart"></div>
+            </div>
+        </div>
+        
+        <div class="alerts-container">
+            <h2 style="margin-bottom: 20px; color: #333;">🚨 实时欺诈告警</h2>
+            <div id="alertsList"></div>
+        </div>
+    </div>
+    
+    <script>
+        // 初始化Socket.IO
+        const socket = io();
+        
+        // 初始化图表
+        const timeSeriesChart = echarts.init(document.getElementById('timeSeriesChart'));
+        const actionPieChart = echarts.init(document.getElementById('actionPieChart'));
+        
+        let timeSeriesData = [];
+        let pieData = [];
+        
+        // 时间序列图表配置
+        const timeSeriesOption = {
+            title: {
+                text: '实时事件流',
+                left: 'center'
+            },
+            tooltip: {
+                trigger: 'axis'
+            },
+            xAxis: {
+                type: 'category',
+                data: []
+            },
+            yAxis: {
+                type: 'value'
+            },
+            series: [{
+                data: [],
+                type: 'line',
+                smooth: true,
+                areaStyle: {}
+            }]
+        };
+        
+        // 饼图配置
+        const pieOption = {
+            title: {
+                text: '用户行为分布',
+                left: 'center'
+            },
+            tooltip: {
+                trigger: 'item'
+            },
+            series: [{
+                type: 'pie',
+                radius: '60%',
+                data: [
+                    {value: 1048, name: '浏览'},
+                    {value: 735, name: '加购'},
+                    {value: 580, name: '下单'},
+                    {value: 484, name: '支付'},
+                    {value: 300, name: '取消'}
+                ],
+                emphasis: {
+                    itemStyle: {
+                        shadowBlur: 10,
+                        shadowOffsetX: 0,
+                        shadowColor: 'rgba(0, 0, 0, 0.5)'
+                    }
+                }
+            }]
+        };
+        
+        socket.on('connect', function() {
+            console.log('Connected to server');
+        });
+        
+        socket.on('realtime_update', function(data) {
+            updateDashboard(data);
+        });
+        
+        function updateDashboard(data) {
+            // 更新指标
+            document.getElementById('fraudCount').textContent = data.fraud_alerts ? data.fraud_alerts.length : 0;
+            
+            // 更新告警列表
+            updateAlerts(data.fraud_alerts);
+            
+            // 更新最后更新时间
+            document.getElementById('lastUpdate').textContent = 
+                '最后更新: ' + new Date(data.timestamp).toLocaleTimeString();
+        }
+        
+        function updateAlerts(alerts) {
+            const alertsList = document.getElementById('alertsList');
+            if (!alerts || alerts.length === 0) {
+                alertsList.innerHTML = '<p style="color: #999; text-align: center;">暂无告警</p>';
+                return;
+            }
+            
+            alertsList.innerHTML = alerts.map(alert => `
+                <div class="alert-item">
+                    <div class="alert-header">
+                        <span class="alert-type">🚨 ${alert.alertType}</span>
+                        <span class="alert-time">${new Date(alert.alertTime).toLocaleString()}</span>
+                    </div>
+                    <div class="alert-desc">${alert.description}</div>
+                    <div class="alert-stats">
+                        用户ID: ${alert.userId} | 
+                        事件数: ${alert.eventCount} | 
+                        风险等级: ${alert.riskLevel}/5
+                    </div>
+                </div>
+            `).join('');
+        }
+        
+        // 定期获取告警数据
+        setInterval(() => {
+            fetch('/api/alerts')
+                .then(res => res.json())
+                .then(data => {
+                    updateAlerts(data.alerts);
+                    document.getElementById('fraudCount').textContent = data.count;
+                });
+        }, 5000);
+        
+        // 启动图表
+        timeSeriesChart.setOption(timeSeriesOption);
+        actionPieChart.setOption(pieOption);
+        
+        // 响应式调整
+        window.addEventListener('resize', function() {
+            timeSeriesChart.resize();
+            actionPieChart.resize();
+        });
+    </script>
+</body>
+</html>
+
+
+
+

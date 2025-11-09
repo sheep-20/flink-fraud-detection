@@ -1,0 +1,22 @@
+.idea/
+.vscode/
+*.iml
+
+# Maven
+flink-job/target/
+flink-job/classes/
+flink-job/lib/
+flink-job/dependency-reduced-pom.xml
+*.class
+
+# Python
+data-generator/__pycache__/
+
+# Logs and runtime artifacts
+*.log
+*.out
+*.tmp
+
+# Office temporary files
+~$*
+
